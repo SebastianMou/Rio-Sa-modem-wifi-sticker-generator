@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Generador de Stickers para Módems
+Comment=Genera stickers con QR codes para módems - Rio&Sa Telecomunicaciones
+Exec=bash -c 'cd "$(dirname "%k")" && ./run.sh'
+Icon=network-wireless
+Terminal=true
+Categories=Utility;Office;
+Keywords=modem;sticker;qr;wifi;network;
+StartupNotify=true

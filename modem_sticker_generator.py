@@ -383,16 +383,43 @@ class ModemStickerGenerator:
                           "al encargado para su debida recepción. Queda estrictamente prohibida "
                           "la venta, préstamo o uso del equipo fuera de la empresa.")
             
-            # Create PDF
-            sticker_width = 16 * cm
+            # Create PDF with letter size (carta)
+            from reportlab.lib.pagesizes import letter
+            page_width, page_height = letter  # 8.5" x 11" = 21.59cm x 27.94cm
+            
+            # Sticker dimensions
+            sticker_width = 19 * cm  # Slightly narrower to fit with margins
             sticker_height = 5 * cm
             
-            c = canvas.Canvas(output_file, pagesize=(sticker_width, sticker_height))
+            # Margins and layout
+            margin_x = (page_width - sticker_width) / 2  # Center horizontally
+            margin_top = 1 * cm
+            sticker_spacing = 0.3 * cm  # Space between stickers
+            
+            # Calculate stickers per page
+            stickers_per_page = 5  # 5 stickers of 5cm + spacing fits nicely in letter
+            
+            c = canvas.Canvas(output_file, pagesize=letter)
             
             # Store credentials
             credentials_list = []
             
             for i in range(num_stickers):
+                # Calculate position on page
+                sticker_index_on_page = i % stickers_per_page
+                
+                # Start new page if needed (except for first sticker)
+                if i > 0 and sticker_index_on_page == 0:
+                    c.showPage()
+                
+                # Calculate Y position (top to bottom)
+                y_position = page_height - margin_top - (sticker_index_on_page + 1) * sticker_height - (sticker_index_on_page * sticker_spacing)
+                
+                # Save graphics state
+                c.saveState()
+                
+                # Translate to sticker position
+                c.translate(margin_x, y_position)
                 self.log_terminal(f"🔨 Generando sticker {i + 1}/{num_stickers}...", "info")
                 
                 # Generate credentials
@@ -634,13 +661,12 @@ class ModemStickerGenerator:
                 label_width = c.stringWidth(label_text, "Helvetica-Bold", 8)
                 c.drawString(qr_x + (qr_size - label_width) / 2, label_y, label_text)
                 
+                # Restore graphics state
+                c.restoreState()
+                
                 # Update progress
                 self.progress['value'] = i + 1
                 self.root.update()
-                
-                # New page for next sticker
-                if i < num_stickers - 1:
-                    c.showPage()
             
             # Save PDF
             c.save()

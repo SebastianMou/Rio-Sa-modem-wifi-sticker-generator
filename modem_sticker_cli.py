@@ -77,15 +77,25 @@ def generate_stickers(num_stickers=1, password_length=8, start_number=1000,
         output_file = os.path.join(desktop_path, f"stickers_modems_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf")
     
     print(f"\n{'='*60}")
-    print(f"Generando {num_stickers} stickers...")
+    print(f"Generando {num_stickers} stickers en hojas carta...")
     print(f"{'='*60}\n")
     
-    # Sticker dimensions: 16cm x 5cm (landscape orientation)
-    sticker_width = 16 * cm
+    # Letter page dimensions (carta)
+    from reportlab.lib.pagesizes import letter
+    page_width, page_height = letter  # 8.5" x 11"
+    
+    # Sticker dimensions
+    sticker_width = 19 * cm
     sticker_height = 5 * cm
     
+    # Layout settings
+    margin_x = (page_width - sticker_width) / 2
+    margin_top = 1 * cm
+    sticker_spacing = 0.3 * cm
+    stickers_per_page = 5
+    
     # Create PDF
-    c = canvas.Canvas(output_file, pagesize=(sticker_width, sticker_height))
+    c = canvas.Canvas(output_file, pagesize=letter)
     
     company_text = """Equipo propiedad de Rio&Sa Telecomunicaciones.
     En caso de cancelación del servicio, el equipo deberá ser entregado al encargado para su debida recepción.
@@ -94,6 +104,20 @@ def generate_stickers(num_stickers=1, password_length=8, start_number=1000,
     credentials_list = []
     
     for i in range(num_stickers):
+        # Calculate position on page
+        sticker_index_on_page = i % stickers_per_page
+        
+        # Start new page if needed
+        if i > 0 and sticker_index_on_page == 0:
+            c.showPage()
+        
+        # Calculate Y position (top to bottom)
+        y_position = page_height - margin_top - (sticker_index_on_page + 1) * sticker_height - (sticker_index_on_page * sticker_spacing)
+        
+        # Save graphics state and translate
+        c.saveState()
+        c.translate(margin_x, y_position)
+        
         # Generate credentials
         ssid_number = generate_ssid_number(i, start_number, sequential)
         ssid = f"Wi-Fi_Rio&Sa{ssid_number}"
@@ -105,7 +129,7 @@ def generate_stickers(num_stickers=1, password_length=8, start_number=1000,
             'number': ssid_number
         })
         
-        print(f"[{i+1}/{num_stickers}] Generando sticker...")
+        print(f"[{i+1}/{num_stickers}] Generando sticker {sticker_index_on_page + 1}/5 en página {(i // stickers_per_page) + 1}...")
         print(f"  SSID: {ssid}")
         print(f"  Contraseña: {password}")
         
@@ -165,9 +189,8 @@ def generate_stickers(num_stickers=1, password_length=8, start_number=1000,
                 c.drawString(text_start_x, text_y, current_line)
                 text_y -= 0.25 * cm
         
-        # New page for next sticker (except for the last one)
-        if i < num_stickers - 1:
-            c.showPage()
+        # Restore graphics state
+        c.restoreState()
     
     # Save PDF
     c.save()
@@ -193,7 +216,8 @@ def generate_stickers(num_stickers=1, password_length=8, start_number=1000,
     print(f"  📄 PDF: {output_file}")
     print(f"  📝 Credenciales: {txt_filename}")
     print(f"\nTotal de stickers: {num_stickers}")
-    print(f"Tamaño de cada sticker: 16cm x 5cm\n")
+    print(f"Tamaño de página: Carta (8.5\" x 11\")")
+    print(f"Stickers por página: 5 (19cm x 5cm cada uno)\n")
 
 
 def main():

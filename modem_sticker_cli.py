@@ -33,12 +33,19 @@ def generate_password(length=8, use_upper=True, use_lower=True, use_numbers=True
     return ''.join(random.choice(chars) for _ in range(length))
 
 
-def generate_ssid_number(index, start_number=1000, sequential=True):
-    """Generate SSID number (sequential or random)"""
-    if sequential:
-        return start_number + index
-    else:
-        return random.randint(1000, 9999)
+def generate_ssid_number(used_numbers, min_number=1000, max_number=9999):
+    """Generate a random SSID number that hasn't been used yet in this batch"""
+    max_possible = max_number - min_number + 1
+    if len(used_numbers) >= max_possible:
+        raise ValueError(
+            f"No hay suficientes números disponibles en el rango {min_number}-{max_number} "
+            f"para generar más stickers sin repetir."
+        )
+    while True:
+        number = random.randint(min_number, max_number)
+        if number not in used_numbers:
+            used_numbers.add(number)
+            return number
 
 
 def create_wifi_qr(ssid, password):
@@ -63,8 +70,8 @@ def create_wifi_qr(ssid, password):
     return img_buffer
 
 
-def generate_stickers(num_stickers=1, password_length=8, start_number=1000, 
-                     sequential=True, output_file=None, use_upper=True, 
+def generate_stickers(num_stickers=1, password_length=8, min_number=1000, max_number=9999,
+                     output_file=None, use_upper=True,
                      use_lower=True, use_numbers=True):
     """Generate PDF with modem stickers"""
     
@@ -84,15 +91,17 @@ def generate_stickers(num_stickers=1, password_length=8, start_number=1000,
     from reportlab.lib.pagesizes import letter
     page_width, page_height = letter  # 8.5" x 11"
     
-    # Sticker dimensions
-    sticker_width = 19 * cm
-    sticker_height = 5 * cm
+    # Sticker dimensions (compact size so it fits on the modem/router itself)
+    sticker_width = 13 * cm
+    sticker_height = 2.5 * cm
     
     # Layout settings
     margin_x = (page_width - sticker_width) / 2
     margin_top = 1 * cm
+    margin_bottom = 1 * cm
     sticker_spacing = 0.3 * cm
-    stickers_per_page = 5
+    available_height = page_height - margin_top - margin_bottom
+    stickers_per_page = max(1, int((available_height + sticker_spacing) // (sticker_height + sticker_spacing)))
     
     # Create PDF
     c = canvas.Canvas(output_file, pagesize=letter)
@@ -102,6 +111,7 @@ def generate_stickers(num_stickers=1, password_length=8, start_number=1000,
     Queda estrictamente prohibida la venta, préstamo o uso del equipo fuera de la empresa."""
     
     credentials_list = []
+    used_numbers = set()
     
     for i in range(num_stickers):
         # Calculate position on page
@@ -118,8 +128,8 @@ def generate_stickers(num_stickers=1, password_length=8, start_number=1000,
         c.saveState()
         c.translate(margin_x, y_position)
         
-        # Generate credentials
-        ssid_number = generate_ssid_number(i, start_number, sequential)
+        # Generate credentials (SSID number is always random and unique within the batch)
+        ssid_number = generate_ssid_number(used_numbers, min_number, max_number)
         ssid = f"Wi-Fi_Rio&Sa{ssid_number}"
         password = generate_password(password_length, use_upper, use_lower, use_numbers)
         
@@ -129,7 +139,7 @@ def generate_stickers(num_stickers=1, password_length=8, start_number=1000,
             'number': ssid_number
         })
         
-        print(f"[{i+1}/{num_stickers}] Generando sticker {sticker_index_on_page + 1}/5 en página {(i // stickers_per_page) + 1}...")
+        print(f"[{i+1}/{num_stickers}] Generando sticker {sticker_index_on_page + 1}/{stickers_per_page} en página {(i // stickers_per_page) + 1}...")
         print(f"  SSID: {ssid}")
         print(f"  Contraseña: {password}")
         
@@ -138,39 +148,39 @@ def generate_stickers(num_stickers=1, password_length=8, start_number=1000,
         qr_image = ImageReader(qr_buffer)
         
         # QR code position (left side)
-        qr_size = 4 * cm
-        qr_x = 0.5 * cm
+        qr_size = 2 * cm
+        qr_x = 0.3 * cm
         qr_y = (sticker_height - qr_size) / 2
         c.drawImage(qr_image, qr_x, qr_y, width=qr_size, height=qr_size)
         
         # Text position (right side)
-        text_start_x = qr_x + qr_size + 0.5 * cm
-        text_width = sticker_width - text_start_x - 0.5 * cm
+        text_start_x = qr_x + qr_size + 0.4 * cm
+        text_width = sticker_width - text_start_x - 0.3 * cm
         
         # Draw border
         c.setStrokeColorRGB(0, 0, 0)
         c.setLineWidth(1)
-        c.rect(0.3 * cm, 0.3 * cm, sticker_width - 0.6 * cm, sticker_height - 0.6 * cm)
+        c.rect(0.15 * cm, 0.15 * cm, sticker_width - 0.3 * cm, sticker_height - 0.3 * cm)
         
         # Company name
-        c.setFont("Helvetica-Bold", 12)
-        c.drawString(text_start_x, sticker_height - 0.8 * cm, "Rio&Sa Telecomunicaciones")
+        c.setFont("Helvetica-Bold", 8)
+        c.drawString(text_start_x, sticker_height - 0.4 * cm, "Rio&Sa Telecomunicaciones")
         
         # SSID
-        c.setFont("Helvetica-Bold", 11)
-        c.drawString(text_start_x, sticker_height - 1.4 * cm, f"SSID:")
-        c.setFont("Helvetica", 10)
-        c.drawString(text_start_x + 0.8 * cm, sticker_height - 1.4 * cm, ssid)
+        c.setFont("Helvetica-Bold", 7)
+        c.drawString(text_start_x, sticker_height - 0.85 * cm, "SSID:")
+        c.setFont("Helvetica", 7)
+        c.drawString(text_start_x + 0.75 * cm, sticker_height - 0.85 * cm, ssid)
         
         # Password
-        c.setFont("Helvetica-Bold", 11)
-        c.drawString(text_start_x, sticker_height - 1.9 * cm, f"Contraseña:")
-        c.setFont("Helvetica", 10)
-        c.drawString(text_start_x + 2 * cm, sticker_height - 1.9 * cm, password)
+        c.setFont("Helvetica-Bold", 7)
+        c.drawString(text_start_x, sticker_height - 1.25 * cm, "Contraseña:")
+        c.setFont("Helvetica", 7)
+        c.drawString(text_start_x + 1.5 * cm, sticker_height - 1.25 * cm, password)
         
         # Company policy text
-        c.setFont("Helvetica", 6)
-        text_y = sticker_height - 2.6 * cm
+        c.setFont("Helvetica", 4.5)
+        text_y = sticker_height - 1.65 * cm
         
         lines = company_text.split('\n')
         for line in lines:
@@ -178,16 +188,16 @@ def generate_stickers(num_stickers=1, password_length=8, start_number=1000,
             current_line = ""
             for word in words:
                 test_line = current_line + " " + word if current_line else word
-                if c.stringWidth(test_line, "Helvetica", 6) < text_width:
+                if c.stringWidth(test_line, "Helvetica", 4.5) < text_width:
                     current_line = test_line
                 else:
                     if current_line:
                         c.drawString(text_start_x, text_y, current_line)
-                        text_y -= 0.25 * cm
+                        text_y -= 0.16 * cm
                     current_line = word
             if current_line:
                 c.drawString(text_start_x, text_y, current_line)
-                text_y -= 0.25 * cm
+                text_y -= 0.16 * cm
         
         # Restore graphics state
         c.restoreState()
@@ -217,7 +227,7 @@ def generate_stickers(num_stickers=1, password_length=8, start_number=1000,
     print(f"  📝 Credenciales: {txt_filename}")
     print(f"\nTotal de stickers: {num_stickers}")
     print(f"Tamaño de página: Carta (8.5\" x 11\")")
-    print(f"Stickers por página: 5 (19cm x 5cm cada uno)\n")
+    print(f"Stickers por página: {stickers_per_page} (13cm x 2.5cm cada uno)\n")
 
 
 def main():
@@ -228,7 +238,7 @@ def main():
 Ejemplos de uso:
   %(prog)s -n 5                    # Genera 5 stickers con configuración por defecto
   %(prog)s -n 10 -l 12             # 10 stickers con contraseñas de 12 caracteres
-  %(prog)s -n 20 -s 2000           # 20 stickers comenzando desde Wi-Fi_Rio&Sa2000
+  %(prog)s -n 20 --min 2000 --max 5000   # 20 stickers con números aleatorios entre 2000 y 5000
   %(prog)s -n 5 --no-upper         # Sin mayúsculas en las contraseñas
   %(prog)s -n 10 -o mis_stickers.pdf   # Guardar con nombre personalizado
         """
@@ -238,12 +248,12 @@ Ejemplos de uso:
                        help='Número de stickers a generar (default: 1)')
     parser.add_argument('-l', '--password-length', type=int, default=8, metavar='N',
                        help='Longitud de la contraseña (default: 8)')
-    parser.add_argument('-s', '--start-number', type=int, default=1000, metavar='N',
-                       help='Número inicial para SSID (default: 1000)')
+    parser.add_argument('--min', dest='min_number', type=int, default=1000, metavar='N',
+                       help='Número mínimo para el SSID aleatorio (default: 1000)')
+    parser.add_argument('--max', dest='max_number', type=int, default=9999, metavar='N',
+                       help='Número máximo para el SSID aleatorio (default: 9999)')
     parser.add_argument('-o', '--output', type=str, metavar='FILE',
                        help='Nombre del archivo PDF de salida')
-    parser.add_argument('--no-sequential', action='store_true',
-                       help='Usar números aleatorios en vez de secuenciales')
     parser.add_argument('--no-upper', action='store_true',
                        help='No incluir mayúsculas en la contraseña')
     parser.add_argument('--no-lower', action='store_true',
@@ -263,12 +273,18 @@ Ejemplos de uso:
     if args.no_upper and args.no_lower and args.no_numbers:
         parser.error("Debes incluir al menos un tipo de carácter en la contraseña")
     
+    if args.min_number >= args.max_number:
+        parser.error("--min debe ser menor que --max")
+    
+    if (args.max_number - args.min_number + 1) < args.num_stickers:
+        parser.error("El rango --min/--max no tiene suficientes números para generar sin repetir")
+    
     # Generate stickers
     generate_stickers(
         num_stickers=args.num_stickers,
         password_length=args.password_length,
-        start_number=args.start_number,
-        sequential=not args.no_sequential,
+        min_number=args.min_number,
+        max_number=args.max_number,
         output_file=args.output,
         use_upper=not args.no_upper,
         use_lower=not args.no_lower,

@@ -167,38 +167,38 @@ class ModemStickerGenerator:
         password_length_spinbox.grid(row=row, column=1, sticky=(tk.W, tk.E), pady=8)
         row += 1
         
-        # SSID number start
-        tk.Label(config_inner, text="Número inicial para SSID:", 
+        # SSID number range (always random, no repeats within a batch)
+        tk.Label(config_inner, text="Número mínimo para SSID:", 
                 font=("Segoe UI", 10), bg="white", fg=self.text_color).grid(
             row=row, column=0, sticky=tk.W, pady=8, padx=(0, 10)
         )
-        self.ssid_start_var = tk.IntVar(value=1000)
-        ssid_start_spinbox = ttk.Spinbox(
+        self.ssid_min_var = tk.IntVar(value=1000)
+        ssid_min_spinbox = ttk.Spinbox(
             config_inner,
             from_=1,
-            to=99999,
-            textvariable=self.ssid_start_var,
+            to=99998,
+            textvariable=self.ssid_min_var,
             width=35,
             font=("Segoe UI", 10)
         )
-        ssid_start_spinbox.grid(row=row, column=1, sticky=(tk.W, tk.E), pady=8)
+        ssid_min_spinbox.grid(row=row, column=1, sticky=(tk.W, tk.E), pady=8)
         row += 1
         
-        # Checkboxes section
-        checkbox_frame = tk.Frame(config_inner, bg="white")
-        checkbox_frame.grid(row=row, column=0, columnspan=2, sticky=(tk.W, tk.E), pady=(10, 0))
-        
-        self.sequential_var = tk.BooleanVar(value=True)
-        sequential_check = tk.Checkbutton(
-            checkbox_frame,
-            text="Usar números secuenciales",
-            variable=self.sequential_var,
-            font=("Segoe UI", 9),
-            bg="white",
-            fg=self.text_color,
-            activebackground="white"
+        tk.Label(config_inner, text="Número máximo para SSID:", 
+                font=("Segoe UI", 10), bg="white", fg=self.text_color).grid(
+            row=row, column=0, sticky=tk.W, pady=8, padx=(0, 10)
         )
-        sequential_check.pack(side=tk.LEFT, padx=(0, 15))
+        self.ssid_max_var = tk.IntVar(value=9999)
+        ssid_max_spinbox = ttk.Spinbox(
+            config_inner,
+            from_=2,
+            to=99999,
+            textvariable=self.ssid_max_var,
+            width=35,
+            font=("Segoe UI", 10)
+        )
+        ssid_max_spinbox.grid(row=row, column=1, sticky=(tk.W, tk.E), pady=8)
+        row += 1
         
         config_inner.columnconfigure(1, weight=1)
         
@@ -358,8 +358,13 @@ class ModemStickerGenerator:
             # Get parameters
             num_stickers = self.num_stickers_var.get()
             password_length = self.password_length_var.get()
-            ssid_start = self.ssid_start_var.get()
-            sequential = self.sequential_var.get()
+            ssid_min = self.ssid_min_var.get()
+            ssid_max = self.ssid_max_var.get()
+            
+            if ssid_min >= ssid_max:
+                raise ValueError("El número mínimo para SSID debe ser menor que el máximo")
+            if (ssid_max - ssid_min + 1) < num_stickers:
+                raise ValueError("El rango de números SSID no es suficiente para generar todos los stickers sin repetir")
             
             self.log_terminal(f"📊 Parámetros: {num_stickers} stickers, contraseñas de {password_length} caracteres", "info")
             
@@ -387,22 +392,25 @@ class ModemStickerGenerator:
             from reportlab.lib.pagesizes import letter
             page_width, page_height = letter  # 8.5" x 11" = 21.59cm x 27.94cm
             
-            # Sticker dimensions
-            sticker_width = 19 * cm  # Slightly narrower to fit with margins
-            sticker_height = 5 * cm
+            # Sticker dimensions (compact size so it fits on the modem/router itself)
+            sticker_width = 13 * cm
+            sticker_height = 2.5 * cm
             
             # Margins and layout
             margin_x = (page_width - sticker_width) / 2  # Center horizontally
             margin_top = 1 * cm
+            margin_bottom = 1 * cm
             sticker_spacing = 0.3 * cm  # Space between stickers
             
-            # Calculate stickers per page
-            stickers_per_page = 5  # 5 stickers of 5cm + spacing fits nicely in letter
+            # Calculate stickers per page dynamically based on sticker height
+            available_height = page_height - margin_top - margin_bottom
+            stickers_per_page = max(1, int((available_height + sticker_spacing) // (sticker_height + sticker_spacing)))
             
             c = canvas.Canvas(output_file, pagesize=letter)
             
             # Store credentials
             credentials_list = []
+            used_numbers = set()
             
             for i in range(num_stickers):
                 # Calculate position on page
@@ -422,11 +430,12 @@ class ModemStickerGenerator:
                 c.translate(margin_x, y_position)
                 self.log_terminal(f"🔨 Generando sticker {i + 1}/{num_stickers}...", "info")
                 
-                # Generate credentials
-                if sequential:
-                    number = ssid_start + i
-                else:
-                    number = random.randint(1000, 99999)
+                # Generate credentials (always random and unique within this batch)
+                while True:
+                    number = random.randint(ssid_min, ssid_max)
+                    if number not in used_numbers:
+                        used_numbers.add(number)
+                        break
                     
                 ssid = f"Wi-Fi_Rio&Sa{number}"
                 password = self.generate_password(password_length)
@@ -440,53 +449,34 @@ class ModemStickerGenerator:
                 # Generate QR code
                 qr_image = self.generate_qr_code(ssid, password)
                 
-                # ====== RIO&SA LOGO-INSPIRED STICKER DESIGN ======
+                # ====== RIO&SA COMPACT STICKER DESIGN (13cm x 2.5cm) ======
                 # Colors from Rio&Sa logo
-                bg_purple_dark = (0.10, 0.10, 0.24)  # Deep purple #1a1a3e
-                bg_purple_light = (0.18, 0.11, 0.31)  # Lighter purple #2d1b4e
                 accent_cyan = (0.26, 0.60, 0.88)  # Cyan #4299e1
-                accent_magenta = (0.85, 0.27, 0.93)  # Magenta #d946ef
                 accent_red = (1, 0.09, 0.26)  # Red #ff1744
                 text_dark = (0.10, 0.10, 0.24)  # Dark text #1a1a3e
                 
-                # Light gray background (like in HTML version)
+                # Light gray background
                 c.setFillColorRGB(0.94, 0.94, 0.94)  # #f0f0f0
                 c.rect(0, 0, sticker_width, sticker_height, fill=1, stroke=0)
                 
-                # White content card with shadow effect
-                card_margin = 0.3 * cm
+                # White content card
+                card_margin = 0.15 * cm
                 card_width = sticker_width - (2 * card_margin)
                 card_height = sticker_height - (2 * card_margin)
                 
-                # Shadow
-                c.setFillColorRGB(0, 0, 0)
-                c.setFillAlpha(0.1)
-                c.roundRect(card_margin + 0.05 * cm, card_margin - 0.05 * cm, 
-                           card_width, card_height, 0.3 * cm, fill=1, stroke=0)
-                c.setFillAlpha(1)
-                
-                # White card
                 c.setFillColorRGB(1, 1, 1)
-                c.roundRect(card_margin, card_margin, card_width, card_height, 
-                           0.3 * cm, fill=1, stroke=0)
+                c.roundRect(card_margin, card_margin, card_width, card_height,
+                           0.15 * cm, fill=1, stroke=0)
                 
-                # Subtle network pattern overlay
+                # Thin cyan accent border around the card
                 c.setStrokeColorRGB(*accent_cyan)
-                c.setStrokeAlpha(0.05)
-                c.setLineWidth(0.3)
-                for x_pos in range(5):
-                    for y_pos in range(3):
-                        x1 = card_margin + x_pos * 1.2 * cm
-                        y1 = card_margin + y_pos * 0.8 * cm
-                        x2 = x1 + 1.2 * cm
-                        y2 = y1 + 0.8 * cm
-                        if x2 < card_margin + card_width and y2 < card_margin + card_height:
-                            c.line(x1, y1, x2, y2)
-                c.setStrokeAlpha(1)
+                c.setLineWidth(0.75)
+                c.roundRect(card_margin, card_margin, card_width, card_height,
+                           0.15 * cm, fill=0, stroke=1)
                 
                 # === LEFT SECTION: LOGO (ROUND/CIRCULAR) ===
-                logo_x = card_margin + 0.5 * cm
-                logo_size = 3.5 * cm
+                logo_x = card_margin + 0.15 * cm
+                logo_size = 1.9 * cm
                 logo_y = card_margin + (card_height - logo_size) / 2
                 
                 try:
@@ -510,158 +500,75 @@ class ModemStickerGenerator:
                         logo_reader = ImageReader(logo_buffer)
                         
                         # Place circular logo
-                        c.drawImage(logo_reader, logo_x, logo_y, 
-                                   width=logo_size, height=logo_size, 
+                        c.drawImage(logo_reader, logo_x, logo_y,
+                                   width=logo_size, height=logo_size,
                                    mask='auto', preserveAspectRatio=True)
-                except Exception as e:
+                except Exception:
                     pass
                 
-                # === MIDDLE SECTION: CREDENTIALS ===
-                cred_x = logo_x + logo_size + 0.6 * cm
-                cred_width = sticker_width - cred_x - 4.5 * cm
-                cred_y = card_margin + card_height - 0.5 * cm  # Reduced from 0.8 to 0.5
+                # === RIGHT SECTION: QR CODE ===
+                qr_size = 1.9 * cm
+                qr_x = sticker_width - card_margin - 0.15 * cm - qr_size
+                qr_y = card_margin + (card_height - qr_size) / 2
                 
-                # Credentials box with cyan border
-                box_padding = 0.4 * cm
-                box_height = 2.2 * cm
-                box_y = cred_y - box_height
+                c.drawImage(qr_image,
+                           qr_x,
+                           qr_y,
+                           width=qr_size,
+                           height=qr_size)
                 
-                # Light blue background
-                c.setFillColorRGB(0.96, 0.98, 1)  # Very light blue
-                c.roundRect(cred_x, box_y, cred_width, box_height, 
-                           0.2 * cm, fill=1, stroke=0)
+                # === MIDDLE SECTION: CREDENTIALS + NOTICE ===
+                cred_x = logo_x + logo_size + 0.3 * cm
+                cred_width = qr_x - cred_x - 0.25 * cm
                 
-                # Cyan border
-                c.setStrokeColorRGB(*accent_cyan)
-                c.setLineWidth(2)
-                c.roundRect(cred_x, box_y, cred_width, box_height, 
-                           0.2 * cm, fill=0, stroke=1)
+                text_top = card_margin + card_height - 0.35 * cm
                 
                 # Company name
                 c.setFillColorRGB(*text_dark)
-                c.setFont("Helvetica-Bold", 11)
-                company_y = box_y + box_height - 0.5 * cm
-                
-                # RIO&SA in parts with colors
-                c.drawString(cred_x + box_padding, company_y, "RIO")
+                c.setFont("Helvetica-Bold", 7)
+                c.drawString(cred_x, text_top, "RIO")
                 c.setFillColorRGB(*accent_red)
-                c.drawString(cred_x + box_padding + 0.85 * cm, company_y, "&")
+                c.drawString(cred_x + 0.32 * cm, text_top, "&")
                 c.setFillColorRGB(*text_dark)
-                c.drawString(cred_x + box_padding + 1.15 * cm, company_y, "SA")
-                
-                c.setFont("Helvetica", 8)
-                c.drawString(cred_x + box_padding + 2.2 * cm, company_y, "TELECOMUNICACIONES")
+                c.drawString(cred_x + 0.44 * cm, text_top, "SA")
+                c.setFont("Helvetica", 6)
+                c.drawString(cred_x + 0.85 * cm, text_top, "Telecomunicaciones")
                 
                 # SSID
+                ssid_y = text_top - 0.38 * cm
                 c.setFillColorRGB(*text_dark)
-                c.setFont("Helvetica-Bold", 9)
-                ssid_y = company_y - 0.6 * cm
-                c.drawString(cred_x + box_padding, ssid_y, "■ SSID:")
-                
-                # SSID value box
-                c.setFillColorRGB(0.93, 0.97, 1)
-                ssid_box_x = cred_x + box_padding + 1.5 * cm
-                c.roundRect(ssid_box_x, ssid_y - 0.15 * cm, 
-                           3.5 * cm, 0.4 * cm, 0.1 * cm, fill=1, stroke=0)
-                
-                c.setFillColorRGB(*text_dark)
-                c.setFont("Courier-Bold", 8)
-                c.drawString(ssid_box_x + 0.1 * cm, ssid_y, ssid)
+                c.setFont("Helvetica-Bold", 6.5)
+                c.drawString(cred_x, ssid_y, "SSID:")
+                c.setFont("Courier-Bold", 6.5)
+                c.drawString(cred_x + 0.7 * cm, ssid_y, ssid)
                 
                 # Password
+                pass_y = ssid_y - 0.35 * cm
                 c.setFillColorRGB(*text_dark)
-                c.setFont("Helvetica-Bold", 9)
-                pass_y = ssid_y - 0.6 * cm
-                c.drawString(cred_x + box_padding, pass_y, "■ Contraseña:")
+                c.setFont("Helvetica-Bold", 6.5)
+                c.drawString(cred_x, pass_y, "Contraseña:")
+                c.setFont("Courier-Bold", 6.5)
+                c.drawString(cred_x + 1.5 * cm, pass_y, password)
                 
-                # Password value box - moved further right
-                c.setFillColorRGB(0.93, 0.97, 1)
-                pass_box_x = cred_x + box_padding + 2.4 * cm  # Increased from 2.0 to 2.4
-                c.roundRect(pass_box_x, pass_y - 0.15 * cm, 
-                           2.5 * cm, 0.4 * cm, 0.1 * cm, fill=1, stroke=0)
-                
-                c.setFillColorRGB(*text_dark)
-                c.setFont("Courier-Bold", 8)
-                c.drawString(pass_box_x + 0.1 * cm, pass_y, password)
-                
-                # === WARNING SECTION ===
-                warning_y = box_y - 0.15 * cm  # Reduced spacing from 0.2 to 0.15
-                warning_height = 1.2 * cm  # Back to original height
-                warning_box_y = warning_y - warning_height
-                
-                # Light red background
-                c.setFillColorRGB(0.99, 0.95, 0.95)
-                c.roundRect(cred_x, warning_box_y, cred_width, warning_height, 
-                           0.15 * cm, fill=1, stroke=0)
-                
-                # Red border
-                c.setStrokeColorRGB(0.86, 0.11, 0.11)
-                c.setLineWidth(2)
-                c.setStrokeAlpha(0.6)
-                c.roundRect(cred_x, warning_box_y, cred_width, warning_height, 
-                           0.15 * cm, fill=0, stroke=1)
-                c.setStrokeAlpha(1)
-                
-                # Warning text with proper padding - SMALLER TEXT
-                warning_padding = 0.2 * cm  
+                # Warning / ownership notice (compact, small font)
                 c.setFillColorRGB(0.6, 0.11, 0.11)
-                c.setFont("Helvetica-Bold", 6)  # Reduced from 7 to 6
-                text_y = warning_box_y + warning_height - 0.3 * cm
-                c.drawString(cred_x + warning_padding, text_y, "IMPORTANTE:")
-                
-                c.setFont("Helvetica", 5)  # Reduced from 6 to 5
-                text_y -= 0.2 * cm  # Reduced spacing
+                c.setFont("Helvetica", 3.8)
+                warn_y = pass_y - 0.32 * cm
                 
                 words = company_text.split()
                 current_line = ""
-                available_width = cred_width - (2 * warning_padding)
-                
                 for word in words:
                     test_line = current_line + " " + word if current_line else word
-                    if c.stringWidth(test_line, "Helvetica", 5) < available_width:  # Changed to size 5
+                    if c.stringWidth(test_line, "Helvetica", 3.8) < cred_width:
                         current_line = test_line
                     else:
                         if current_line:
-                            c.drawString(cred_x + warning_padding, text_y, current_line)
-                            text_y -= 0.18 * cm  # Reduced line spacing from 0.22 to 0.18
+                            c.drawString(cred_x, warn_y, current_line)
+                            warn_y -= 0.15 * cm
                         current_line = word
-                        
-                if current_line:
-                    c.drawString(cred_x + warning_padding, text_y, current_line)
+                if current_line and warn_y > card_margin + 0.1 * cm:
+                    c.drawString(cred_x, warn_y, current_line)
                 
-                # === RIGHT SECTION: QR CODE ===
-                qr_x = sticker_width - card_margin - 4 * cm
-                qr_size = 3.3 * cm
-                qr_y = card_margin + (card_height - qr_size - 0.5 * cm) / 2 + 0.3 * cm  # Moved up
-                
-                # QR background
-                c.setFillColorRGB(1, 1, 1)
-                c.roundRect(qr_x, qr_y, qr_size, qr_size, 0.2 * cm, fill=1, stroke=0)
-                
-                # QR shadow
-                c.setFillColorRGB(0, 0, 0)
-                c.setFillAlpha(0.15)
-                c.roundRect(qr_x + 0.05 * cm, qr_y - 0.05 * cm, 
-                           qr_size, qr_size, 0.2 * cm, fill=1, stroke=0)
-                c.setFillAlpha(1)
-                
-                # QR code
-                qr_padding = 0.25 * cm
-                c.drawImage(qr_image, 
-                           qr_x + qr_padding, 
-                           qr_y + qr_padding,
-                           width=qr_size - (2 * qr_padding),
-                           height=qr_size - (2 * qr_padding))
-                
-                # QR label
-                c.setFillColorRGB(*text_dark)
-                c.setFont("Helvetica-Bold", 8)
-                label_y = qr_y - 0.35 * cm  # Slightly adjusted
-                label_text = "Escanear para conectar"
-                label_width = c.stringWidth(label_text, "Helvetica-Bold", 8)
-                c.drawString(qr_x + (qr_size - label_width) / 2, label_y, label_text)
-                
-                # Restore graphics state
                 c.restoreState()
                 
                 # Update progress

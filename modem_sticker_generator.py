@@ -22,6 +22,186 @@ try:
 except ImportError:
     ImageTk = None
 import threading
+from PIL import ImageDraw
+
+
+# Logo is looked up next to this script, so it works from any folder
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+LOGO_PATH = os.path.join(SCRIPT_DIR, "RIOlogo(png).png")
+
+# Colors (RGB 0-1)
+DARK = (0.10, 0.11, 0.24)          # #1a1c3d  main text
+BLUE = (0.29, 0.60, 0.85)          # #4a9ad8  info box border
+BLUE_FILL = (0.93, 0.96, 0.99)     # #eef5fd  info box fill
+PILL_FILL = (0.86, 0.91, 0.97)     # #dbe9f7  SSID/password background
+RING = (0.60, 0.79, 0.93)          # #99caee  ring around logo
+RED_BORDER = (0.88, 0.45, 0.45)    # #e07373  warning border
+RED_FILL = (0.99, 0.93, 0.93)      # #fdeded  warning fill
+RED_TEXT = (0.60, 0.11, 0.11)      # #991c1c  warning text
+
+NOTICE_BOLD = "IMPORTANTE:"
+NOTICE_TEXT = ("Equipo propiedad de Rio&Sa Telecomunicaciones. En caso de cancelación "
+               "del servicio, el equipo deberá ser entregado al encargado para su debida "
+               "recepción. Queda estrictamente prohibida la venta, préstamo o uso del "
+               "equipo fuera de la empresa.")
+
+
+def load_round_logo():
+    """Load the logo cut into a circle. Returns an ImageReader or None."""
+    if not os.path.exists(LOGO_PATH):
+        return None
+    try:
+        img = Image.open(LOGO_PATH).convert("RGB")
+        side = min(img.size)
+        left = (img.width - side) // 2
+        top = (img.height - side) // 2
+        img = img.crop((left, top, left + side, top + side)).resize((800, 800), Image.LANCZOS)
+        mask = Image.new("L", img.size, 0)
+        ImageDraw.Draw(mask).ellipse((4, 4, img.width - 4, img.height - 4), fill=255)
+        img.putalpha(mask)
+        buf = BytesIO()
+        img.save(buf, format="PNG")
+        buf.seek(0)
+        return ImageReader(buf)
+    except Exception as e:
+        print(f"Could not load logo: {e}")
+        return None
+
+
+def fit_font(c, text, font, size, max_width, min_size=5):
+    """Shrink font size until text fits in max_width."""
+    while size > min_size and c.stringWidth(text, font, size) > max_width:
+        size -= 0.25
+    return size
+
+
+def wrap_notice(c, max_width, size):
+    """Wrap the notice; first word is bold. Returns list of lines of (text, font) parts."""
+    words = [(NOTICE_BOLD, "Helvetica-Bold")] + [(w, "Helvetica") for w in NOTICE_TEXT.split()]
+    lines, line, width = [], [], 0
+    space = c.stringWidth(" ", "Helvetica", size)
+    for word, font in words:
+        w = c.stringWidth(word, font, size)
+        if line and width + space + w > max_width:
+            lines.append(line)
+            line, width = [], 0
+        if line:
+            width += space
+        line.append((word, font))
+        width += w
+    if line:
+        lines.append(line)
+    return lines
+
+
+def draw_sticker(c, W, H, ssid, password, qr_image, logo_reader):
+    """Draw one sticker with its bottom-left corner at (0, 0)."""
+    # --- Outer card ---
+    c.setFillColorRGB(0.92, 0.92, 0.93)
+    c.roundRect(0, 0, W, H, 0.3 * cm, fill=1, stroke=0)
+    m = 0.1 * cm
+    c.setFillColorRGB(1, 1, 1)
+    c.roundRect(m, m, W - 2 * m, H - 2 * m, 0.25 * cm, fill=1, stroke=0)
+
+    # --- Left: round logo with light-blue ring ---
+    logo_d = 3.2 * cm
+    logo_cx = 2.35 * cm
+    logo_cy = H / 2
+    c.setFillColorRGB(*RING)
+    c.circle(logo_cx, logo_cy, logo_d / 2 + 0.1 * cm, fill=1, stroke=0)
+    if logo_reader is not None:
+        c.drawImage(logo_reader, logo_cx - logo_d / 2, logo_cy - logo_d / 2,
+                    width=logo_d, height=logo_d, mask='auto')
+    else:
+        c.setFillColorRGB(*DARK)
+        c.circle(logo_cx, logo_cy, logo_d / 2, fill=1, stroke=0)
+
+    # --- Middle: blue info box ---
+    box_x = 4.5 * cm
+    box_w = 7.0 * cm
+    pad = 0.35 * cm
+    info_top = H - 0.45 * cm
+    info_bottom = 1.95 * cm
+    c.setFillColorRGB(*BLUE_FILL)
+    c.setStrokeColorRGB(*BLUE)
+    c.setLineWidth(1.6)
+    c.roundRect(box_x, info_bottom, box_w, info_top - info_bottom, 0.2 * cm, fill=1, stroke=1)
+
+    tx = box_x + pad
+    inner_w = box_w - 2 * pad
+    title_size = fit_font(c, "TELECOMUNICACIONES", "Helvetica-Bold", 13, inner_w)
+    c.setFillColorRGB(*DARK)
+    c.setFont("Helvetica-Bold", title_size)
+    y = info_top - 0.55 * cm
+    c.drawString(tx, y, "RIO&SA")
+    y -= title_size * 1.1
+    c.drawString(tx, y, "TELECOMUNICACIONES")
+
+    # SSID / Contraseña rows with bullet and pill
+    label_size = 9.5
+    value_size = 10
+    value_x = tx + 2.85 * cm
+    rows = [("SSID:", ssid), ("Contraseña:", password)]
+    row_y = y - 0.6 * cm
+    for label, value in rows:
+        c.setFillColorRGB(*DARK)
+        c.rect(tx, row_y + 0.04 * cm, 0.17 * cm, 0.17 * cm, fill=1, stroke=0)   # square bullet
+        c.setFont("Helvetica-Bold", label_size)
+        c.drawString(tx + 0.3 * cm, row_y, label)
+        vs = fit_font(c, value, "Courier", value_size, box_x + box_w - pad - value_x - 0.4 * cm)
+        pill_w = c.stringWidth(value, "Courier", vs) + 0.4 * cm
+        c.setFillColorRGB(*PILL_FILL)
+        c.roundRect(value_x, row_y - 0.13 * cm, pill_w, 0.5 * cm, 0.08 * cm, fill=1, stroke=0)
+        c.setFillColorRGB(*DARK)
+        c.setFont("Courier", vs)
+        c.drawString(value_x + 0.2 * cm, row_y, value)
+        row_y -= 0.6 * cm
+
+    # --- Middle bottom: red warning box ---
+    warn_top = info_bottom - 0.12 * cm
+    warn_bottom = 0.5 * cm
+    c.setFillColorRGB(*RED_FILL)
+    c.setStrokeColorRGB(*RED_BORDER)
+    c.setLineWidth(1.2)
+    c.roundRect(box_x, warn_bottom, box_w, warn_top - warn_bottom, 0.15 * cm, fill=1, stroke=1)
+
+    # Pick the biggest font size (max 6pt) where the notice fits in the box
+    wpad = 0.25 * cm
+    avail_h = warn_top - warn_bottom - 2 * wpad + 0.1 * cm
+    size = 6
+    while size > 3:
+        lines = wrap_notice(c, box_w - 2 * wpad, size)
+        if len(lines) * size * 1.25 <= avail_h:
+            break
+        size -= 0.25
+    y = warn_top - wpad - size * 0.8
+    c.setFillColorRGB(*RED_TEXT)
+    space = c.stringWidth(" ", "Helvetica", size)
+    for line in lines:
+        x = box_x + wpad
+        for word, font in line:
+            c.setFont(font, size)
+            c.drawString(x, y, word)
+            x += c.stringWidth(word, font, size) + space
+        y -= size * 1.25
+
+    # --- Right: QR in a white card with soft shadow ---
+    card = 3.0 * cm
+    card_x = W - 0.85 * cm - card
+    card_y = 1.25 * cm
+    for i, g in enumerate((0.95, 0.92, 0.89)):
+        o = (3 - i) * 0.03 * cm
+        c.setFillColorRGB(g, g, g)
+        c.roundRect(card_x - o + 0.02 * cm, card_y - o - 0.03 * cm, card + 2 * o, card + 2 * o,
+                    0.2 * cm + o, fill=1, stroke=0)
+    c.setFillColorRGB(1, 1, 1)
+    c.roundRect(card_x, card_y, card, card, 0.2 * cm, fill=1, stroke=0)
+    qpad = 0.12 * cm
+    c.drawImage(qr_image, card_x + qpad, card_y + qpad, width=card - 2 * qpad, height=card - 2 * qpad)
+
+    c.setFillColorRGB(*DARK)
+    c.setFont("Helvetica-Bold", 8.5)
+    c.drawCentredString(card_x + card / 2, 0.62 * cm, "Escanear para conectar")
 
 
 class ModemStickerGenerator:
@@ -81,7 +261,7 @@ class ModemStickerGenerator:
         
         # Try to load logo
         try:
-            logo_path = "RIOlogo(png).png"
+            logo_path = LOGO_PATH
             if os.path.exists(logo_path):
                 logo_image = Image.open(logo_path)
                 # Resize logo to fit nicely
@@ -327,9 +507,9 @@ class ModemStickerGenerator:
         wifi_string = f"WIFI:T:WPA;S:{ssid};P:{password};;"
         qr = qrcode.QRCode(
             version=1,
-            error_correction=qrcode.constants.ERROR_CORRECT_H,
+            error_correction=qrcode.constants.ERROR_CORRECT_M,
             box_size=10,
-            border=2,
+            border=1,
         )
         qr.add_data(wifi_string)
         qr.make(fit=True)
@@ -382,31 +562,29 @@ class ModemStickerGenerator:
             
             self.log_terminal(f"📁 Archivo de salida: {os.path.basename(output_file)}", "info")
             
-            # Company text
-            company_text = ("IMPORTANTE: Equipo propiedad de Rio&Sa Telecomunicaciones. "
-                          "En caso de cancelación del servicio, el equipo deberá ser entregado "
-                          "al encargado para su debida recepción. Queda estrictamente prohibida "
-                          "la venta, préstamo o uso del equipo fuera de la empresa.")
             
             # Create PDF with letter size (carta)
             from reportlab.lib.pagesizes import letter
             page_width, page_height = letter  # 8.5" x 11" = 21.59cm x 27.94cm
             
             # Sticker dimensions (compact size so it fits on the modem/router itself)
-            sticker_width = 13 * cm
-            sticker_height = 2.5 * cm
+            sticker_width = 16 * cm
+            sticker_height = 5 * cm
             
             # Margins and layout
             margin_x = (page_width - sticker_width) / 2  # Center horizontally
             margin_top = 1 * cm
             margin_bottom = 1 * cm
-            sticker_spacing = 0.3 * cm  # Space between stickers
+            sticker_spacing = 0.2 * cm  # Space between stickers
             
             # Calculate stickers per page dynamically based on sticker height
             available_height = page_height - margin_top - margin_bottom
             stickers_per_page = max(1, int((available_height + sticker_spacing) // (sticker_height + sticker_spacing)))
             
             c = canvas.Canvas(output_file, pagesize=letter)
+            
+            # Prepare the round logo once (reused on every sticker)
+            logo_reader = load_round_logo()
             
             # Store credentials
             credentials_list = []
@@ -449,125 +627,8 @@ class ModemStickerGenerator:
                 # Generate QR code
                 qr_image = self.generate_qr_code(ssid, password)
                 
-                # ====== RIO&SA COMPACT STICKER DESIGN (13cm x 2.5cm) ======
-                # Colors from Rio&Sa logo
-                accent_cyan = (0.26, 0.60, 0.88)  # Cyan #4299e1
-                accent_red = (1, 0.09, 0.26)  # Red #ff1744
-                text_dark = (0.10, 0.10, 0.24)  # Dark text #1a1a3e
-                
-                # Light gray background
-                c.setFillColorRGB(0.94, 0.94, 0.94)  # #f0f0f0
-                c.rect(0, 0, sticker_width, sticker_height, fill=1, stroke=0)
-                
-                # White content card
-                card_margin = 0.15 * cm
-                card_width = sticker_width - (2 * card_margin)
-                card_height = sticker_height - (2 * card_margin)
-                
-                c.setFillColorRGB(1, 1, 1)
-                c.roundRect(card_margin, card_margin, card_width, card_height,
-                           0.15 * cm, fill=1, stroke=0)
-                
-                # Thin cyan accent border around the card
-                c.setStrokeColorRGB(*accent_cyan)
-                c.setLineWidth(0.75)
-                c.roundRect(card_margin, card_margin, card_width, card_height,
-                           0.15 * cm, fill=0, stroke=1)
-                
-                # === LEFT SECTION: LOGO (ROUND/CIRCULAR) ===
-                logo_x = card_margin + 0.15 * cm
-                logo_size = 1.9 * cm
-                logo_y = card_margin + (card_height - logo_size) / 2
-                
-                try:
-                    if os.path.exists("RIOlogo(png).png"):
-                        logo_img = Image.open("RIOlogo(png).png")
-                        if logo_img.mode != 'RGB':
-                            logo_img = logo_img.convert('RGB')
-                        
-                        # Create circular mask
-                        mask = Image.new('L', (logo_img.width, logo_img.height), 0)
-                        from PIL import ImageDraw
-                        draw = ImageDraw.Draw(mask)
-                        draw.ellipse((0, 0, logo_img.width, logo_img.height), fill=255)
-                        
-                        # Apply circular mask
-                        logo_img.putalpha(mask)
-                        
-                        logo_buffer = BytesIO()
-                        logo_img.save(logo_buffer, format='PNG')
-                        logo_buffer.seek(0)
-                        logo_reader = ImageReader(logo_buffer)
-                        
-                        # Place circular logo
-                        c.drawImage(logo_reader, logo_x, logo_y,
-                                   width=logo_size, height=logo_size,
-                                   mask='auto', preserveAspectRatio=True)
-                except Exception:
-                    pass
-                
-                # === RIGHT SECTION: QR CODE ===
-                qr_size = 1.9 * cm
-                qr_x = sticker_width - card_margin - 0.15 * cm - qr_size
-                qr_y = card_margin + (card_height - qr_size) / 2
-                
-                c.drawImage(qr_image,
-                           qr_x,
-                           qr_y,
-                           width=qr_size,
-                           height=qr_size)
-                
-                # === MIDDLE SECTION: CREDENTIALS + NOTICE ===
-                cred_x = logo_x + logo_size + 0.3 * cm
-                cred_width = qr_x - cred_x - 0.25 * cm
-                
-                text_top = card_margin + card_height - 0.35 * cm
-                
-                # Company name
-                c.setFillColorRGB(*text_dark)
-                c.setFont("Helvetica-Bold", 7)
-                c.drawString(cred_x, text_top, "RIO")
-                c.setFillColorRGB(*accent_red)
-                c.drawString(cred_x + 0.32 * cm, text_top, "&")
-                c.setFillColorRGB(*text_dark)
-                c.drawString(cred_x + 0.44 * cm, text_top, "SA")
-                c.setFont("Helvetica", 6)
-                c.drawString(cred_x + 0.85 * cm, text_top, "Telecomunicaciones")
-                
-                # SSID
-                ssid_y = text_top - 0.38 * cm
-                c.setFillColorRGB(*text_dark)
-                c.setFont("Helvetica-Bold", 6.5)
-                c.drawString(cred_x, ssid_y, "SSID:")
-                c.setFont("Courier-Bold", 6.5)
-                c.drawString(cred_x + 0.7 * cm, ssid_y, ssid)
-                
-                # Password
-                pass_y = ssid_y - 0.35 * cm
-                c.setFillColorRGB(*text_dark)
-                c.setFont("Helvetica-Bold", 6.5)
-                c.drawString(cred_x, pass_y, "Contraseña:")
-                c.setFont("Courier-Bold", 6.5)
-                c.drawString(cred_x + 1.5 * cm, pass_y, password)
-                
-                # Warning / ownership notice (compact, small font)
-                c.setFillColorRGB(0.6, 0.11, 0.11)
-                c.setFont("Helvetica", 3.8)
-                warn_y = pass_y - 0.32 * cm
-                
-                words = company_text.split()
-                current_line = ""
-                for word in words:
-                    test_line = current_line + " " + word if current_line else word
-                    if c.stringWidth(test_line, "Helvetica", 3.8) < cred_width:
-                        current_line = test_line
-                    else:
-                        if current_line:
-                            c.drawString(cred_x, warn_y, current_line)
-                            warn_y -= 0.15 * cm
-                        current_line = word
-                if current_line and warn_y > card_margin + 0.1 * cm:
-                    c.drawString(cred_x, warn_y, current_line)
+                # ====== RIO&SA STICKER DESIGN (16cm x 5cm) ======
+                draw_sticker(c, sticker_width, sticker_height, ssid, password, qr_image, logo_reader)
                 
                 c.restoreState()
                 
